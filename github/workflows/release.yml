@@ -1,0 +1,59 @@
+name: APK direct (Releases)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "*.zip"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Choisir le zip du projet le plus récent
+        run: |
+          best=""; bestcode=-1
+          for z in *.zip; do
+            code=$(unzip -p "$z" 'MyVpn/app/build.gradle.kts' 2>/dev/null | sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' | head -1)
+            [ -z "$code" ] && continue
+            if [ "$code" -gt "$bestcode" ]; then bestcode=$code; best="$z"; fi
+          done
+          if [ -z "$best" ]; then echo "Aucun zip de projet trouvé"; exit 1; fi
+          echo "Zip utilisé : $best (versionCode $bestcode)"
+          unzip -o -q "$best"
+          VERSION=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' MyVpn/app/build.gradle.kts | head -1)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          check-latest: true
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Compiler l'APK
+        working-directory: MyVpn
+        run: gradle assembleDebug --no-daemon
+
+      - name: Préparer le fichier
+        run: cp MyVpn/app/build/outputs/apk/debug/app-debug.apk "ZONGO-Digital-${VERSION}.apk"
+
+      - name: Publier dans Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}-build${{ github.run_number }}
+          name: ZONGO Digital ${{ env.VERSION }}
+          files: ZONGO-Digital-${{ env.VERSION }}.apk
+          make_latest: true
